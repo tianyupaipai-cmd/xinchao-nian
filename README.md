@@ -84,6 +84,24 @@ docker compose up -d --build
 - 两服务在同一 docker 网络内部通信，对外只暴露本机端口。
 - 可视化前端使用 [xinchaomind.uk](https://xinchaomind.uk)，不需要直接访问 OB 端口。
 
+## 潮汐不动、没有浮标？先查这几样
+
+最常见的情况：Dashboard 中心一直「平静」、24 小时潮汐一条直线、花瓣张开但一个浮标都没有；调 `xinchao_event` 带 `exchange` 返回 `no_interaction_outcome`，直接填 `conflict` 返回 `needs_her`。
+
+1. **判互动类型的小模型开了没有**。冲突、亲密、陪伴、心疼这些关系事件，是心潮拿 `exchange` 去问一个小模型判出来的。它默认是关的（`MODEL_ENABLED=false`），不开的话 `exchange` 没人判，一律 `no_interaction_outcome`——和对话写得好不好没关系。在 `.env` 里填：
+   ```
+   MODEL_ENABLED=true
+   MODEL_BASE_URL=https://…/v1     # 任何 OpenAI 兼容接口
+   MODEL_API_KEY=…
+   MODEL_NAME=…                    # 千问 flash、DeepSeek 这类便宜的就够
+   ```
+   改完 `docker compose up -d` 重建，再用 `docker compose exec dynamic-mind printenv MODEL_ENABLED` 确认容器里真的是 `true`（只改 `.env` 不重建，容器里还是旧值）。
+2. **`exchange` 写成「她说：…… 他回：……」**。用她的原话，不用概括，也不用加「和解」「认错」这类结论或关键词，模型自己判。
+3. **连着测会被跳过**：两次判断之间至少隔 8 分钟（`INTERACTION_CLASSIFY_MIN_MINUTES`）；同一个 `eventId` 只算一次。
+4. **关系类不能自己填，是有意的**：冲突、亲密这类要有她的话为证，所以必须走 `exchange` 让模型判；他自己直接填会被挡下（`needs_her`）。他自己一个人做的事——`sharing` / `reflection` / `task_progress` / `discovery`——可以直接填。真想放开可以设 `MCP_SELF_REPORT_GATE=false`，不建议。
+5. **浮标**：判成 `affection` / `intimacy` / `empathy` / `loss` / `conflict` / `slighted` 并且生效的那一轮会留浮标。模型开了、对话照常传，浮标自然会有。
+6. **客户端钩子还是模型自己调？** 两种都行：客户端钩子把每轮对话回传，或者让模型自己调 `xinchao_event` 带上 `exchange`。关键都是第 1 条。
+
 ## 先分清三个入口
 
 | 入口 | 用来做什么 | 应该填在哪里 | 绝对不要 |
