@@ -191,6 +191,19 @@ async function materialFromReferencedBuckets(recalled, maxLines = 7) {
   }
 }
 
+// 4.5 驱力来由：浮现材料里取第一句原文 + 开头写的日期（「11/23 夜」「11月23日」这种），给驱力来由用
+function memoryCauseOf(material) {
+  const raw = String(material ?? '');
+  const id = raw.match(/\[bucket_id:([^\]]+)\]/)?.[1] ?? '';
+  const line = raw.split('\n').map((l) => l.trim()).find((l) => l && !/^\[/.test(l)) || '';
+  if (!line) return null;
+  const m = line.match(/^((?:20\d\d[-/.])?\d{1,2}[/.月-]\d{1,2}日?(?:\s*[早中午晚夜上下凌晨半]{1,3})?)\s*[：:，,]?\s*/);
+  const date = m ? m[1].trim() : '';
+  const text = (m ? line.slice(m[0].length) : line).trim();
+  return text ? { text, date, id } : null;
+}
+const memoryCauseShown = new Set();   // 记忆原文在此刻里出过的（按 驱力|记忆|时间），只出一次；只在内存，重启了多出一次无妨
+
 // 梦的推送（从 runCycle 里搬出来，3.3 改成早上发）：生成一句、去重、发 Bark、回流。
 async function sendDreamPush(state, dream, now) {
   try {
@@ -478,7 +491,7 @@ async function runCycle() {
             source: 'resonance',
             details: { kind: 'autonomous_thought', domains: domains.slice(0, 8).join(',') },
             at: now,
-          }, (latest) => { const next = applyMemoryResonance(latest, domains, now, config.resonance).state; recordSurfacing(next, domains, now); return next; });
+          }, (latest) => { const next = applyMemoryResonance(latest, domains, now, { ...config.resonance, memory: memoryCauseOf(thoughtMaterial) }).state; recordSurfacing(next, domains, now); return next; });
           log('memory_resonance', { kind: 'autonomous_thought', domains: domains.length, revision: state.revision });
         }
       }
@@ -568,7 +581,7 @@ async function runCycle() {
               source: 'resonance',
               details: { kind: 'daytime_emergence', domains: domains.slice(0, 8).join(',') },
               at: now,
-            }, (latest) => { const next = applyMemoryResonance(latest, domains, now, config.resonance).state; recordSurfacing(next, domains, now); return next; });
+            }, (latest) => { const next = applyMemoryResonance(latest, domains, now, { ...config.resonance, memory: memoryCauseOf(material) }).state; recordSurfacing(next, domains, now); return next; });
             log('memory_resonance', { kind: 'daytime_emergence', domains: domains.length, revision: state.revision });
           }
         }
@@ -1605,8 +1618,9 @@ const server = createServer(async (request, response) => {
       let boxStale = 0;
       try { boxCount = await blackBox.count(new Date()); const surf = await blackBox.surfaced(new Date()); boxSurfaced = surf.length; boxSurfacedIds = surf.map((x) => x.id); boxStale = (await blackBox.stale(new Date())).length; } catch { boxCount = 0; }
       const now = new Date();
-      const built = buildNowCompact(state, now, { timeZone: config.settle.timeZone, boxCount, boxSurfaced, boxSurfacedIds, boxStale, awarenessReviewWeekday: config.awareness.reviewWeekday, body: config.pulse.enabled ? bodyLine(vitalsNow(state, now)) : '', extra: nowLines.texts(now.getTime()) , labelBasis: config.emotionLabelBasis, axesSeenToday: config.emotionLabelBasis && axesShownDay === localDayAndHour(now, config.settle.timeZone).day });
+      const built = buildNowCompact(state, now, { timeZone: config.settle.timeZone, boxCount, boxSurfaced, boxSurfacedIds, boxStale, awarenessReviewWeekday: config.awareness.reviewWeekday, body: config.pulse.enabled ? bodyLine(vitalsNow(state, now)) : '', extra: nowLines.texts(now.getTime()) , labelBasis: config.emotionLabelBasis, axesSeenToday: config.emotionLabelBasis && axesShownDay === localDayAndHour(now, config.settle.timeZone).day, memoryCauses: url.searchParams.get('memory') === '1' ? memoryCauseShown : null });
       if (config.emotionLabelBasis && built.ok && built.text.includes('底色：')) axesShownDay = localDayAndHour(now, config.settle.timeZone).day;
+      if (built.ok) for (const k of built.memoryCauseKeys ?? []) memoryCauseShown.add(k);
       return send(response, 200, built);
     }
     if (request.method === 'GET' && url.pathname === '/v1/context') {
@@ -1703,7 +1717,7 @@ const server = createServer(async (request, response) => {
         const off = normalizeOffset(await body(request), Date.now());
         if (off.error) return send(response, 400, { error: off.error });
         bodyOffsets.set(off.key, off);
-        log('body_offset', { hr: off.hr, breath: off.breath, minutes: Math.round((off.until - Date.now()) / 60_000) });
+        log('body_offset', { hr: off.hr, breath: off.breath, temp: off.temp, minutes: Math.round((off.until - Date.now()) / 60_000) });
       }
       return send(response, 200, vitalsNow(await store.read()));
     }

@@ -6,6 +6,7 @@ import { heartLabel } from './pulse.js';
 import { breathDreamContext, computeAnticipation, computeLonging, topDrives, driveTrend, shownDrives } from './engine.js';
 import { emotionSummary, emotionNuance, renderEmotion, renderEmotionTrend } from './emotion.js';
 import { axesLine } from './core-axes.js';
+import { driveCause } from './drive-causes.js';
 import { renderAwareness, isReviewDay } from './awareness.js';
 import { DIMENSIONS, DRIVE_KEYS, DRIVE_SHORT, driveLevel } from './dimensions.js';
 import { renderHandoffNotes } from './handoff-notes.js';
@@ -155,8 +156,14 @@ function renderDynamic(value) {
 function renderDreams(state, now) {
   const result = breathDreamContext(state, now, 18, 2);
   if (!result.available) return '';
+  // 只给醒来剩下的那句的话，梦里发生了什么他看不到——正文也带上，每场最多 300 字
+  const byId = new Map((state.recentDreams ?? []).map((d) => [d.id, d]));
   return result.dreams
-    .map((item) => `${item.createdAt}｜${compact(item.summary || item.residue)}`)
+    .map((item) => {
+      const body = compact(byId.get(item.id)?.dream);
+      const head = `${item.createdAt}｜${compact(item.summary || item.residue)}`;
+      return body ? `${head}\n梦里：${body.length <= 300 ? body : `${body.slice(0, 299)}…`}` : head;
+    })
     .join('\n');
 }
 
@@ -406,7 +413,7 @@ export function grudgeLine(state, now = new Date()) {
   return `还在气：${when}为了「${g.cause}」`;
 }
 
-export function buildNowCompact(state, now = new Date(), { timeZone = 'Asia/Shanghai', boxCount = 0, boxSurfaced = 0, boxSurfacedIds = [], boxStale = 0, awarenessReviewWeekday = 0, body = '', extra = [], labelBasis = false, axesSeenToday = false } = {}) {
+export function buildNowCompact(state, now = new Date(), { timeZone = 'Asia/Shanghai', boxCount = 0, boxSurfaced = 0, boxSurfacedIds = [], boxStale = 0, awarenessReviewWeekday = 0, body = '', extra = [], labelBasis = false, axesSeenToday = false, memoryCauses = null } = {}) {
   const sanity = nowSanity(state, now);
   if (!sanity.ok) return { ok: false, reason: sanity.reason, text: '', lines: 0, counts: {}, digest: '', revision: Number(state?.revision ?? 0), generatedAt: now.toISOString() };
   const lines = ['【心潮·此刻｜身体的天气，参考不是指令】'];
@@ -416,7 +423,11 @@ export function buildNowCompact(state, now = new Date(), { timeZone = 'Asia/Shan
 
   const drives = shownDrives(state, 3);   // 09-28：生气/难过过线就显示，不跟正面驱力抢位
   // 09-30 第 4 步：劲儿后面挂细项，如「愤怒（涌·不满）」「想她（涨·想黏着）」；没有真实事件就不挂
-  if (drives.length) lines.push(`驱力：${drives.map((d) => { const lv = driveLevel(d.key, Number(d.value), driveTrend(state, d.key, now)); const sub = lv === '静' ? null : driveSub(state, d.key, now); return `${DRIVE_SHORT[d.key] ?? d.label}（${lv}${sub ? `·${sub}` : ''}）`; }).join('、')}`);
+  const memoryCauseKeys = [];
+  // 驱力来由跟在档位后面；来由就是「刚才+细项」时细项已经说了，不重复
+  const driveLineOf = (opts) => `驱力：${drives.map((d) => { const lv = driveLevel(d.key, Number(d.value), driveTrend(state, d.key, now)); const sub = lv === '静' ? null : driveSub(state, d.key, now); let why = opts === 'none' ? '' : driveCause(state, d.key, lv, now, memoryCauses, memoryCauseKeys, { short: opts === 'short' }); if (sub && why === `刚才${sub}`) why = ''; return `${DRIVE_SHORT[d.key] ?? d.label}（${lv}${sub ? `·${sub}` : ''}${why ? `；${why}` : ''}）`; }).join('、')}`;
+  const driveLineFull = drives.length ? driveLineOf('full') : '';
+  if (driveLineFull) lines.push(driveLineFull);
 
   const emotion = emotionSummary(state, now);
   if (sanity.emotionOk) {
@@ -470,6 +481,9 @@ export function buildNowCompact(state, now = new Date(), { timeZone = 'Asia/Shan
   // 块满了：外接的行先让位，然后才是脉那行，不让整块被拦
   for (let i = outside.length - 1; i >= 0 && (lines.length > NOW_MAX_LINES || lines.join('\n').length > NOW_MAX_CHARS); i -= 1) lines.splice(lines.lastIndexOf(outside[i]), 1);
   if (body && lines.length > NOW_MAX_LINES) lines.splice(lines.indexOf(body), 1);
+  // 还是太长就把驱力来由缩短（记忆原文换成「被一段旧事勾起」），再不行去掉来由，不让整块被拦
+  if (driveLineFull && lines.join('\n').length > NOW_MAX_CHARS) { memoryCauseKeys.length = 0; lines[lines.indexOf(driveLineFull)] = driveLineOf('short'); }
+  if (driveLineFull && lines.join('\n').length > NOW_MAX_CHARS) { const i = lines.findIndex((l) => l.startsWith('驱力：')); if (i >= 0) lines[i] = driveLineOf('none'); }
   const text = lines.join('\n');
   // 兜底：块超长或混进数字/key 就整块不给——宁可他这轮没有此刻，也不灌一段错的。
   if (lines.length > NOW_MAX_LINES || text.length > NOW_MAX_CHARS || /\d\.\d|possess|monitor|crave|libido/.test(text.replace(/\d+ (条|句)/g, ''))) {
@@ -477,5 +491,5 @@ export function buildNowCompact(state, now = new Date(), { timeZone = 'Asia/Shan
   }
   // digest 给钩子判断「此刻变没变」：脉那行的心跳数每轮都在动，只按档算（偏慢 / 平稳 / 偏快 / 很快），不然每句话都会重贴
   const stable = text.replace(/心跳 (\d+)/g, (_, n) => `心跳${heartLabel(Number(n))}`);
-  return { ok: true, text, lines: lines.length, counts, digest: createHash('sha256').update(stable).digest('hex').slice(0, 16), revision: Number(state.revision ?? 0), generatedAt: now.toISOString() };
+  return { ok: true, text, lines: lines.length, counts, memoryCauseKeys, digest: createHash('sha256').update(stable).digest('hex').slice(0, 16), revision: Number(state.revision ?? 0), generatedAt: now.toISOString() };
 }

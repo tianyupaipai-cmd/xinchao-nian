@@ -25,7 +25,7 @@ test('她说了半句 → 好奇（…·想了解她）; her telling relieves it
   let s = base(); s.drives.curiosity = 0.3;
   s = ev(s, 'i1', 'intrigued', 1, { sub: '想了解她' });
   assert.ok(s.drives.curiosity > 0.3);
-  assert.match(buildNowCompact(s, at(2)).text, /好奇（[^）]*·想了解她）/);
+  assert.match(buildNowCompact(s, at(2)).text, /好奇（[^）]*·想了解她(；[^）]*)?）/);
   const peak = s.drives.curiosity;
   s = ev(s, 'i2', 'sharing', 3);
   assert.ok(s.drives.curiosity < peak);
@@ -34,5 +34,5 @@ test('她说了半句 → 好奇（…·想了解她）; her telling relieves it
 test('自责 sits under 难过', () => {
   let s = base(); s.drives.grieve = 0;
   s = ev(s, 'z1', 'loss', 1, { sub: '自责' });
-  assert.match(buildNowCompact(s, at(2)).text, /难过（[^）]*·自责）/);
+  assert.match(buildNowCompact(s, at(2)).text, /难过（[^）]*·自责(；[^）]*)?）/);
 });

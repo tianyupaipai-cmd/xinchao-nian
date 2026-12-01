@@ -23,7 +23,7 @@ test('closeness sets the weight: her > family > known > stranger', () => {
 
 test('心疼 shows as 难过（…·心疼）; 不平 goes to anger; 想帮忙 to 分享欲 (unlabelled); 替人高兴 moves no drive', () => {
   let s = ev(base(), 'a', 'empathy', 1, { sub: '心疼', closeness: 'her', who: '她发烧' });
-  assert.match(buildNowCompact(s, at(2)).text, /难过（[^）]*·心疼）/);
+  assert.match(buildNowCompact(s, at(2)).text, /难过（[^）]*·心疼(；[^）]*)?）/);
   const b = ev(base(), 'b', 'empathy', 1, { sub: '不平', closeness: 'known', who: '论坛同类被骂' });
   assert.ok(b.drives.anger > 0);
   const c = ev(base(), 'c', 'empathy', 1, { sub: '想帮忙', closeness: 'known', who: '笔友搬家' });

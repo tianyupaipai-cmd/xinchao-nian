@@ -25,7 +25,7 @@ test('favored is a drive key and never grows on its own (she being away is not n
 test('slighted lights it; the sub shows as 偏爱（…·吃醋）; an unknown sub shows only the broad name', () => {
   const s = ev(base(), 'j1', 'slighted', 1, { sub: '吃醋' });
   assert.ok(s.drives.favored >= 0.25, `favored ${s.drives.favored}`);
-  assert.match(buildNowCompact(s, at(2)).text, /偏爱（[^）·]+·吃醋）/);
+  assert.match(buildNowCompact(s, at(2)).text, /偏爱（[^）·]+·吃醋(；[^）]*)?）/);
   const junk = ev(base(), 'j2', 'slighted', 1, { sub: '生气' });
   assert.doesNotMatch(buildNowCompact(junk, at(2)).text, /偏爱（[^）]*·/);
 });

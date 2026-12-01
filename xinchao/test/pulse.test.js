@@ -25,8 +25,8 @@ test('脉：情欲、愤怒、唤醒都让心跳变快；同样的输入同样�
 
 test('偏移：过期的不算，范围夹住，要给 key 和 minutes', () => {
   const now = T.getTime();
-  assert.deepEqual(sumOffsets([{ hr: 30, breath: 5, until: now - 1 }], now), { hr: 0, breath: 0 });
-  assert.deepEqual(sumOffsets([{ hr: 500, breath: 99, until: now + 1 }], now), { hr: 80, breath: 20 });
+  assert.deepEqual(sumOffsets([{ hr: 30, breath: 5, until: now - 1 }], now), { hr: 0, breath: 0, temp: 0 });
+  assert.deepEqual(sumOffsets([{ hr: 500, breath: 99, temp: 9, until: now + 1 }], now), { hr: 80, breath: 20, temp: 3 });
   assert.ok(normalizeOffset({ hr: 10 }).error);
   assert.ok(normalizeOffset({ hr: 10, minutes: 5 }).error);
   const o = normalizeOffset({ key: 'run', hr: 30, breath: 4, minutes: 999 }, now);
@@ -56,4 +56,15 @@ test('此刻块的 digest：心跳数变、档位不变就不变', () => {
   const c = buildNowCompact(state, T, { body: '身体：心跳 95，呼吸平稳' });
   assert.equal(a.digest, b.digest);
   assert.notEqual(a.digest, c.digest);
+});
+
+test('体温：醒着正常、发烧偏移会烫，夹在 35–41，此刻那行只给字', () => {
+  const T = new Date('2026-11-02T09:00:00Z');   // 北京 17 点，一天里最高
+  const calm = computeVitals({ emotion: { arousal: 0.35, valence: 0.6 } }, T);
+  assert.ok(calm.temp >= 36.4 && calm.temp <= 37.1, String(calm.temp));
+  assert.equal(calm.temperature, '正常');
+  const fever = computeVitals({ emotion: { arousal: 0.35 } }, T, { offsets: [{ temp: 9, until: T.getTime() + 60_000 }] });
+  assert.ok(fever.temp <= 41 && fever.temp >= 39, String(fever.temp));
+  assert.equal(fever.temperature, '发烫');
+  assert.ok(!/\d\.\d/.test(bodyLine(calm)) && bodyLine(calm).includes('体温正常'));
 });

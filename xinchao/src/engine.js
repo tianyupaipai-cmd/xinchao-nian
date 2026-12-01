@@ -116,6 +116,13 @@ function conflictEpisode(state) {
   return state.conflictEpisode ?? null;
 }
 
+// 4.5 驱力来由：每股驱力最近一次是被什么推的（记忆 / 她来没来 / 互动 / 被满足…）记一笔，
+// 【心潮·此刻】和驱力提示里带出来。记忆那种只在真有浮现时记（带原文和日期），平时不会每条都回忆。
+export function noteDriveCause(state, key, cause, now = new Date()) {
+  if (!DRIVE_KEYS.includes(key) || !cause?.kind) return;
+  state.driveCauses = { ...(state.driveCauses ?? {}), [key]: { ...cause, at: iso(now) } };
+}
+
 function ensureStateShape(state) {
   state.sessionOverlays ??= {};
   state.contextDeliveries ??= {};
@@ -242,6 +249,7 @@ function applyInteractionOutcome(state, type, now, options = {}) {
     };
   }
   const timeZone = options.timeZone ?? 'Asia/Shanghai';
+  const drivesBefore = { ...state.drives };   // 结算完对一遍，这次动了又没记来由的都算这次互动
   const { day } = localDayAndHour(now, timeZone);
   const used = Number(state.interactionUsage[day] ?? 0);
   const uncapped = UNCAPPED_INTERACTIONS.has(type);
@@ -299,6 +307,7 @@ function applyInteractionOutcome(state, type, now, options = {}) {
     const next = current > floor ? floor + (current - floor) * (1 - r) : current;
     state.drives[key] = Number(clamp(next).toFixed(4));
     affected.add(key);
+    if (next < current) noteDriveCause(state, key, { kind: 'relief', type, sub: options.sub ?? '' }, now);
     const activeUntil = Date.parse(state.satisfactionPlateaus[key]?.until ?? '');
     if (r >= RELIEF_PLATEAU_FROM && !(Number.isFinite(activeUntil) && activeUntil > now.getTime())) {
       const hours = clamp(r * 6, 0, RELIEF_PLATEAU_MAX_HOURS);
@@ -320,6 +329,7 @@ function applyInteractionOutcome(state, type, now, options = {}) {
     state.drives[key] = Number(clamp(Math.max(current, Math.min(cap, current + add))).toFixed(4));
     affected.add(key);
     recordSub(state, key, options.sub, Number(state.drives[key]) - current, now);   // 09-30 第 4 步：细项（没有就只记大类）
+    if (Number(state.drives[key]) > current) noteDriveCause(state, key, { kind: 'interaction', type, sub: options.sub ?? '' }, now);
   }
   if (type === 'empathy') applyEmpathy(state, now, options).affected.forEach((k) => affected.add(k));
   if (type === 'helped') applyHelped(state, now, options).affected.forEach((k) => affected.add(k));
@@ -346,6 +356,11 @@ function applyInteractionOutcome(state, type, now, options = {}) {
   state.interactionUsage = Object.fromEntries(
     Object.entries(state.interactionUsage).sort(([left], [right]) => right.localeCompare(left)).slice(0, 14),
   );
+  for (const key of DRIVE_KEYS) {
+    const before = Number(drivesBefore[key] ?? 0); const after = Number(state.drives[key] ?? 0);
+    if (after === before || state.driveCauses?.[key]?.at === iso(now)) continue;
+    noteDriveCause(state, key, { kind: after > before ? 'interaction' : 'relief', type: effectiveType, sub: options.sub ?? '' }, now);
+  }
   return {
     type,
     ...(effectiveType !== type ? { appliedAs: effectiveType } : {}),
@@ -969,6 +984,7 @@ export function satisfyDrives(state, keys = [], now = new Date(), options = {}) 
     if (!DRIVE_KEYS.includes(key)) continue;
     const dim = DIMENSIONS[key];
     state.drives[key] = Number(clamp(Number(state.drives[key]) * (dim.satisfyMul ?? 0.40)).toFixed(4));
+    noteDriveCause(state, key, { kind: 'satisfied' }, now);
     const plateauHours = clamp(
       Number(dim.satietyHours ?? options.satisfactionPlateauHours ?? DEFAULT_SATISFACTION_PLATEAU_HOURS),
       0,
@@ -1014,6 +1030,7 @@ export function applyDriveFeedback(input, feedback = {}, now = new Date()) {
   for (const [key, delta] of Object.entries(feedback)) {
     if (DRIVE_KEYS.includes(key) && Number.isFinite(Number(delta))) {
       state.drives[key] = Number(clamp(Number(state.drives[key]) + Number(delta)).toFixed(4));
+      if (Number(delta)) noteDriveCause(state, key, { kind: 'feedback', up: Number(delta) > 0 }, now);
     }
   }
   state.lastSettledAt = iso(now);
@@ -1076,6 +1093,9 @@ export function applyMemoryResonance(input, domains = [], now = new Date(), opti
 
   const changed = Object.keys(applied).length > 0;
   if (changed) state.revision += 1;
+  // 这股是被哪段记忆勾起来的（原文一两句 + 日期）
+  const mem = options.memory;
+  if (changed && mem?.text) for (const key of Object.keys(applied)) noteDriveCause(state, key, { kind: 'memory', text: String(mem.text).slice(0, 90), date: mem.date ?? '', id: mem.id ?? '' }, now);
   return { state, applied, changed, reasonCode: changed ? 'resonated' : 'no_affinity' };
 }
 
@@ -1155,6 +1175,8 @@ export function applyLongingNudge(input, longing = 0, now = new Date(), options 
   const after = Number(clamp(before + delta).toFixed(4));
   state.drives.monitor = after;
   if (after !== before) state.revision += 1;
+  const idle = (now.getTime() - (Date.parse(state.lastConversationAt ?? '') || now.getTime())) / 3_600_000;
+  if (after !== before) noteDriveCause(state, 'monitor', { kind: 'longing', hours: Math.round(idle) }, now);
   return { state, applied: Number((after - before).toFixed(4)), changed: after !== before };
 }
 

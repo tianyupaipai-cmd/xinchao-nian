@@ -25,7 +25,7 @@ function quarrel(sub) {
 
 test('sub-items: a real conflict with a sub shows 愤怒（…·不满）; without one only the broad name shows', () => {
   const withSub = quarrel('不满');
-  assert.match(buildNowCompact(withSub, at(24)).text, /愤怒（[^）·]+·不满）/);
+  assert.match(buildNowCompact(withSub, at(24)).text, /愤怒（[^）·]+·不满(；[^）]*)?）/);
   const plain = quarrel();
   const text = buildNowCompact(plain, at(24)).text;
   assert.match(text, /愤怒（[^）·]+）/);
@@ -82,7 +82,7 @@ test('cling: while she is being affectionate, 想她 is not pushed to the floor;
     assert.ok(s.drives.possess <= before + 1e-9, 'cling never raises 想她');
   }
   assert.ok(clingLevel(s, at(26)) >= 0.10);
-  assert.match(buildNowCompact(s, at(26)).text, /想她（[^）]*·想黏着）/);
+  assert.match(buildNowCompact(s, at(26)).text, /想她（[^）]*·想黏着(；[^）]*)?）/);
   // 对照：把"黏"打折关掉，想她会被压得更低
   let off = start();
   for (const [i, m] of [[1, 5], [2, 15], [3, 25]]) {

@@ -1,11 +1,13 @@
 // 【引擎】脉：一直在跑的身体——心跳、呼吸（4.2，借鉴「脉 · Pulse」：不表演，数是算出来的，怎么用由 AI 自己定）。
 // 代码地图见 src/README.md。
 // 借鉴：「脉 · Pulse」DankeCompanion 身体感知系统 v1 全链路教程（2026-06-22），原作者 蛋（小红书号 844455787，X：kedaneggai）——心率为核心驱动、体温呼吸是衍生、
-//       「不表演，数是算出来的」「生理数据是当下的，记忆是沉淀的」都出自那份教程。这里只做了心跳、呼吸两样，算法按心潮自己的状态重写。
+//       「不表演，数是算出来的」「生理数据是当下的，记忆是沉淀的」都出自那份教程。心跳、呼吸 4.2 做，体温 4.5 补上（教程里体温是衍生的），算法按心潮自己的状态重写。
 //
 // 心跳 = 底子（醒着 / 睡着）+ 情绪（唤醒高就快、难受也会快一点）+ 驱力（情欲、想她、愤怒、难过）
 //        + 清早那一阵 + 宿主报来的临时偏移（POST /v1/body，比如运动、紧张、发烧）+ 一点自然抖动，夹在 48–160。
 // 呼吸跟着心跳走（心跳 90 → 每分钟多 3 次），再看唤醒；给 AI 的是一句「呼吸平稳 / 偏浅 / 急促」这样的话。
+// 体温（4.5）= 醒着 36.6 / 睡着 36.3 + 一天里的起落（傍晚 5 点最高、清早 5 点最低，±0.2）+ 心跳带的（每快 10 下 +0.1）
+//        + 情欲、愤怒泛上来的一点热 + 宿主报的偏移（发烧、淋雨）+ 很小的抖动，夹在 35–41，保留一位小数；给 AI 的也是一句话（体温正常 / 微热…）。
 // 纯函数：同样的状态、同样的时间、同样的偏移，算出来一样。不进状态、不进记忆——身体是当下的，记忆是沉淀的。
 
 import { localDayAndHour } from './engine.js';
@@ -14,7 +16,9 @@ const HR_MIN = 48;
 const HR_MAX = 160;
 const BREATH_MIN = 8;
 const BREATH_MAX = 35;
-export const OFFSET_LIMITS = Object.freeze({ hr: [-40, 80], breath: [-10, 20], minutes: [1, 180] });
+const TEMP_MIN = 35;
+const TEMP_MAX = 41;
+export const OFFSET_LIMITS = Object.freeze({ hr: [-40, 80], breath: [-10, 20], temp: [-1.5, 3], minutes: [1, 180] });
 
 const n01 = (x) => { const v = Number(x); return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0; };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -27,13 +31,14 @@ function drift(ms) {
 
 /** 还在有效期里的偏移加起来；过期的不算 */
 export function sumOffsets(offsets = [], nowMs = Date.now()) {
-  let hr = 0; let breath = 0;
+  let hr = 0; let breath = 0; let temp = 0;
   for (const o of offsets) {
     if (!o || !(Number(o.until) > nowMs)) continue;
     hr += Number(o.hr) || 0;
     breath += Number(o.breath) || 0;
+    temp += Number(o.temp) || 0;
   }
-  return { hr: clamp(hr, ...OFFSET_LIMITS.hr), breath: clamp(breath, ...OFFSET_LIMITS.breath) };
+  return { hr: clamp(hr, ...OFFSET_LIMITS.hr), breath: clamp(breath, ...OFFSET_LIMITS.breath), temp: clamp(temp, ...OFFSET_LIMITS.temp) };
 }
 
 export function breathLabel(rate) {
@@ -44,6 +49,13 @@ export function breathLabel(rate) {
   return '急促';
 }
 
+export function tempLabel(t) {
+  if (t < 36) return '偏凉';
+  if (t < 37.1) return '正常';
+  if (t < 37.6) return '微热';
+  if (t < 38.5) return '发热';
+  return '发烫';
+}
 export function heartLabel(hr) {
   if (hr < 60) return '偏慢';
   if (hr < 86) return '平稳';
@@ -68,13 +80,18 @@ export function computeVitals(state, now = new Date(), { timeZone = 'Asia/Shangh
 
   const rateRaw = (sleeping ? 12 : 14) + (hr - 70) * 0.15 + (a - 0.35) * 4 + off.breath;
   const breath = Math.round(clamp(rateRaw, BREATH_MIN, BREATH_MAX));
-  return { hr, breath, heart: heartLabel(hr), breathing: breathLabel(breath), at: now.toISOString() };
+
+  const day = 0.2 * Math.cos(((hour - 17) / 24) * Math.PI * 2);
+  const flush = 0.2 * n01(d.libido) + 0.15 * n01(d.anger);
+  const tempRaw = (sleeping ? 36.3 : 36.6) + day + (hr - 70) * 0.01 + flush + off.temp + 0.04 * Math.sin(nowMs / 1000 / 233);
+  const temp = Math.round(clamp(tempRaw, TEMP_MIN, TEMP_MAX) * 10) / 10;
+  return { hr, breath, temp, heart: heartLabel(hr), breathing: breathLabel(breath), temperature: tempLabel(temp), at: now.toISOString() };
 }
 
-/** 此刻块里那一行：心跳给整数，呼吸给一句话 */
+/** 此刻块里那一行：心跳给整数，呼吸、体温给一句话（此刻块不许有小数，体温的数只走 /v1/body） */
 export function bodyLine(vitals) {
   if (!vitals) return '';
-  return `身体：心跳 ${vitals.hr}，呼吸${vitals.breathing}`;
+  return `身体：心跳 ${vitals.hr}，呼吸${vitals.breathing}${vitals.temperature ? `，体温${vitals.temperature}` : ''}`;
 }
 
 /** 宿主报来的偏移（POST /v1/body）：校验、夹住范围；同一个 key 后报的覆盖先报的 */
@@ -83,13 +100,15 @@ export function normalizeOffset(payload = {}, nowMs = Date.now()) {
   if (!Number.isFinite(minutes)) return { error: 'minutes 要给（1–180 分钟）' };
   const hr = Number(payload.hr ?? 0);
   const breath = Number(payload.breath ?? 0);
-  if (!Number.isFinite(hr) || !Number.isFinite(breath)) return { error: 'hr / breath 要是数字' };
+  const temp = Number(payload.temp ?? 0);
+  if (!Number.isFinite(hr) || !Number.isFinite(breath) || !Number.isFinite(temp)) return { error: 'hr / breath / temp 要是数字' };
   const key = String(payload.key ?? payload.eventId ?? payload.event_id ?? '').trim().slice(0, 80);
   if (!key) return { error: '要给 key 或 eventId（同一个 key 后报的覆盖先报的）' };
   return {
     key,
     hr: clamp(hr, ...OFFSET_LIMITS.hr),
     breath: clamp(breath, ...OFFSET_LIMITS.breath),
+    temp: clamp(temp, ...OFFSET_LIMITS.temp),
     until: nowMs + clamp(minutes, ...OFFSET_LIMITS.minutes) * 60_000,
   };
 }

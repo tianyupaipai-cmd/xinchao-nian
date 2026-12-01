@@ -39,6 +39,7 @@
 
 import { readFile, writeFile, rename } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { driveCause } from './drive-causes.js';
 import { DIMENSIONS, DRIVE_SHORT, canonicalDriveKey, driveLevel } from './dimensions.js';
 import { driveTrend, localDayAndHour, shownDrives } from './engine.js';
 
@@ -337,6 +338,9 @@ export function pickDrivePrompt(state, record, prompts, now = new Date(), { time
   const lines = drawn
     ? ['驱力提示', `· ${DRIVE_SHORT[pick.key] ?? pick.key}（${pick.tag}）`, ...drawn.lines]
     : ['驱力提示', `· ${DRIVE_SHORT[pick.key] ?? pick.key}（${pick.tag}）：${prompts.hints[pick.key]}`];
+  // 4.5 驱力来由：这股是被什么推起来的（记忆勾起的带原文和日期）；「积」着的本来就写了几小时，没别的来由就不重复
+  const why = driveCause(state, pick.key, String(pick.tag).startsWith('积') ? '' : String(pick.tag).split('·')[0], now, new Set(), []);
+  if (why) lines.splice(2, 0, `· 来由：${why}`);
   if (wake) lines.push(`· ${prompts.wake.text}`);
   else if (night && prompts.night) lines.push(`· ${prompts.night}`);
   if (prompts.footer) lines.push(prompts.footer.replace('{n}', String(rec.count)));
