@@ -163,6 +163,8 @@ export function loadConfig() {
       drivePromptSleepCallIsNight: bool('DRIVE_PROMPT_SLEEP_CALL_IS_NIGHT', false),
       // 4.4 工具检查：行动池（drive-pool.json）里的选项可以写 needs（要用到的脚本），宿主清单里没有就不出；drive-mute.json 里的关键词也不出
       drivePromptToolCheck: bool('DRIVE_PROMPT_TOOL_CHECK', false),
+      // 4.6 驱力提示只给事实和数值（哪股、哪档、多满、来由、第几回），不给「可以……」建议、不替 AI 决定；要回到带建议的样子设 true
+      drivePromptSuggest: bool('DRIVE_PROMPT_SUGGEST', false),
     },
     // 4.4 情绪标签带依据：「刚才被冷落」后面带细项和她多久没来，说不出原因就不挂；她在通话/在忙/AI 刚说过「不用回」时不判被冷落；
     //   「底色」带自哪天起、上次因为什么，一周没动只在每天第一条出。默认关

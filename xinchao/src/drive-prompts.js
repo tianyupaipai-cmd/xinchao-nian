@@ -204,7 +204,13 @@ export function localMinute(now, timeZone = 'Asia/Shanghai') {
 }
 const inWindow = (m, start, end) => (start <= end ? m >= start && m < end : m >= start || m < end);
 
-export function pickDrivePrompt(state, record, prompts, now = new Date(), { timeZone = 'Asia/Shanghai', dayMax = DAY_MAX, nightMax = NIGHT_MAX, nightSkipChatMinutes = 0, minGapMinutes = MIN_GAP_MS / 60_000, presentSkipMinutes = 0, call = null, busy = '', totalMax = 0, nightStart = 0, nightEnd = NIGHT_END_HOUR * 60, nightSkipKinds = [], stashKeep = 0, callHoldAll = false, slots = [], escalateHours = 0, sleepCallHold = new Set(), sleepCallIsNight = false } = {}) {
+/** 4.6 数值：这股现在多满，整数百分比（不给小数） */
+function pct(state, key) {
+  const v = Number(state?.drives?.[key]);
+  return Number.isFinite(v) ? `${Math.round(Math.max(0, Math.min(1, v)) * 100)}%` : '—';
+}
+
+export function pickDrivePrompt(state, record, prompts, now = new Date(), { timeZone = 'Asia/Shanghai', dayMax = DAY_MAX, nightMax = NIGHT_MAX, nightSkipChatMinutes = 0, minGapMinutes = MIN_GAP_MS / 60_000, presentSkipMinutes = 0, call = null, busy = '', totalMax = 0, nightStart = 0, nightEnd = NIGHT_END_HOUR * 60, nightSkipKinds = [], stashKeep = 0, callHoldAll = false, slots = [], escalateHours = 0, suggest = true, sleepCallHold = new Set(), sleepCallIsNight = false } = {}) {
   const nowMs = now.getTime();
   const { day, hour } = localDayAndHour(now, timeZone);
   let rec = record && record.day === day ? { ...record, last: { ...(record.last ?? {}) } } : { day, count: 0, night: 0, last: {}, lastAt: record?.lastAt ?? null, wakeUsed: false, slot: record?.slot, esc: record?.esc };
@@ -277,8 +283,10 @@ export function pickDrivePrompt(state, record, prompts, now = new Date(), { time
       const groups = Object.entries(keep.reduce((g, h) => ({ ...g, [h.reason]: [...(g[h.reason] ?? []), h] }), {}))
         .map(([reason, hs]) => `${REASON_LABEL[reason] ?? reason}攒下：${hs.map((h) => `${DRIVE_SHORT[h.key] ?? h.key}（${h.tag}）`).join('、')}`);
       const lines = ['驱力提示', `· ${moment}，${groups.join('；')}`];
-      const drawn = lead ? drawActions(prompts, lead.key, Math.random, { skipKinds }) : null;
-      const firstHint = lead ? prompts.hints[lead.key] : '';
+      // 4.6 只给事实（suggest=false，DRIVE_PROMPT_SUGGEST 默认关）：不抽「可以……」、不贴 hints，让 AI 自己决定做不做、做什么
+      const drawn = suggest && lead ? drawActions(prompts, lead.key, Math.random, { skipKinds }) : null;
+      const firstHint = suggest && lead ? prompts.hints[lead.key] : '';
+      if (!suggest) lines.push(`· 数值：${keep.map((h) => `${DRIVE_SHORT[h.key] ?? h.key} ${pct(state, h.key)}`).join('、')}`);
       if (drawn) lines.push(...drawn.lines);
       else if (firstHint) lines.push(`· ${firstHint}`);
       if (prompts.footer) lines.push(prompts.footer.replace('{n}', String(rec.count)));
@@ -334,14 +342,17 @@ export function pickDrivePrompt(state, record, prompts, now = new Date(), { time
     ...(escH ? { esc: { ...(rec.esc ?? {}), [pick.key]: nowMs - escH * H } } : bumpSlot()) };
   const wake = night && prompts.wake?.drive === pick.key && !rec.wakeUsed;
   if (wake) rec.wakeUsed = true;
-  const drawn = drawActions(prompts, pick.key, Math.random, { skipKinds });
-  const lines = drawn
-    ? ['驱力提示', `· ${DRIVE_SHORT[pick.key] ?? pick.key}（${pick.tag}）`, ...drawn.lines]
-    : ['驱力提示', `· ${DRIVE_SHORT[pick.key] ?? pick.key}（${pick.tag}）：${prompts.hints[pick.key]}`];
+  // 4.6 只给事实：哪股、到了哪档、数值、来由、今天第几回；不给建议，做不做、做什么由 AI 自己定（suggest=true 回到以前带建议的样子）
+  const drawn = suggest ? drawActions(prompts, pick.key, Math.random, { skipKinds }) : null;
+  const lines = !suggest
+    ? ['驱力提示', `· ${DRIVE_SHORT[pick.key] ?? pick.key}（${pick.tag}）`, `· 数值：${pct(state, pick.key)}`]
+    : drawn
+      ? ['驱力提示', `· ${DRIVE_SHORT[pick.key] ?? pick.key}（${pick.tag}）`, ...drawn.lines]
+      : ['驱力提示', `· ${DRIVE_SHORT[pick.key] ?? pick.key}（${pick.tag}）：${prompts.hints[pick.key]}`];
   // 4.5 驱力来由：这股是被什么推起来的（记忆勾起的带原文和日期）；「积」着的本来就写了几小时，没别的来由就不重复
   const why = driveCause(state, pick.key, String(pick.tag).startsWith('积') ? '' : String(pick.tag).split('·')[0], now, new Set(), []);
   if (why) lines.splice(2, 0, `· 来由：${why}`);
-  if (wake) lines.push(`· ${prompts.wake.text}`);
+  if (wake && suggest) lines.push(`· ${prompts.wake.text}`);
   else if (night && prompts.night) lines.push(`· ${prompts.night}`);
   if (prompts.footer) lines.push(prompts.footer.replace('{n}', String(rec.count)));
   return { record: rec, text: lines.join('\n'), drive: pick.key };
