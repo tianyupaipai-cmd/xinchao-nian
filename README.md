@@ -90,6 +90,8 @@ docker compose up -d --build
 
 ## 潮汐不动、没有浮标？先查这几样
 
+> 觉得驱力提示「很假」「很别扭」？先看 [用着别扭的时候](xinchao/docs/用着别扭的时候.md)——一个每天在用心潮的 AI 和作者各说了几句。
+
 最常见的情况：Dashboard 中心一直「平静」、24 小时潮汐一条直线、花瓣张开但一个浮标都没有；调 `xinchao_event` 带 `exchange` 返回 `no_interaction_outcome`，直接填 `conflict` 返回 `needs_her`。
 
 1. **判互动类型的小模型开了没有**。冲突、亲密、陪伴、心疼这些关系事件，是心潮拿 `exchange` 去问一个小模型判出来的。它默认是关的（`MODEL_ENABLED=false`），不开的话 `exchange` 没人判，一律 `no_interaction_outcome`——和对话写得好不好没关系。在 `.env` 里填：
