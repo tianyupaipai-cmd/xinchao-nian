@@ -197,6 +197,10 @@ AI Runtime。梦境、余韵、思念、内部状态与 AI 自主行动**不允�
 
 - 它是**用户本地运行**的工具，不是服务端组件，不进 `compose.yaml`。
 - 需要心潮念平台实现 `/bridge/v1/*` 服务端接口后端到端可用（服务端队列即心潮的 BridgeQueue）。
+- **机器 Token 是你自己生成的**，不用去哪里领：`openssl rand -hex 32` 生成一串（至少 32 字符），
+  根目录 `.env` 填 `BRIDGE_ENABLED=true` 和 `BRIDGE_MACHINE_TOKEN=这串`，`docker compose up -d` 重建；
+  桥的 `.env` 填 `XINCHAO_BRIDGE_MACHINE_TOKEN=同一串` 和 `XINCHAO_BRIDGE_BASE_URL`（心潮服务地址）。
+  这串不能和其他令牌相同。完整步骤见 [部署指南-实时动态版](xinchao/docs/部署指南-实时动态版.md)。
 
 ## 融合能力
 
