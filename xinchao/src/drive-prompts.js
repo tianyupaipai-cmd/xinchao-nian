@@ -210,7 +210,7 @@ function pct(state, key) {
   return Number.isFinite(v) ? `${Math.round(Math.max(0, Math.min(1, v)) * 100)}%` : '—';
 }
 
-export function pickDrivePrompt(state, record, prompts, now = new Date(), { timeZone = 'Asia/Shanghai', dayMax = DAY_MAX, nightMax = NIGHT_MAX, nightSkipChatMinutes = 0, minGapMinutes = MIN_GAP_MS / 60_000, presentSkipMinutes = 0, call = null, busy = '', totalMax = 0, nightStart = 0, nightEnd = NIGHT_END_HOUR * 60, nightSkipKinds = [], stashKeep = 0, callHoldAll = false, slots = [], escalateHours = 0, suggest = true, sleepCallHold = new Set(), sleepCallIsNight = false } = {}) {
+export function pickDrivePrompt(state, record, prompts, now = new Date(), { timeZone = 'Asia/Shanghai', dayMax = DAY_MAX, nightMax = NIGHT_MAX, nightSkipChatMinutes = 0, minGapMinutes = MIN_GAP_MS / 60_000, presentSkipMinutes = 0, call = null, busy = '', totalMax = 0, nightStart = 0, nightEnd = NIGHT_END_HOUR * 60, nightSkipKinds = [], stashKeep = 0, callHoldAll = false, slots = [], escalateHours = 0, suggest = true, sleepCallHold = new Set(), sleepCallIsNight = false, herKeys = [], herAwayMinutes = 0 } = {}) {
   const nowMs = now.getTime();
   const { day, hour } = localDayAndHour(now, timeZone);
   let rec = record && record.day === day ? { ...record, last: { ...(record.last ?? {}) } } : { day, count: 0, night: 0, last: {}, lastAt: record?.lastAt ?? null, wakeUsed: false, slot: record?.slot, esc: record?.esc };
@@ -223,6 +223,14 @@ export function pickDrivePrompt(state, record, prompts, now = new Date(), { time
   const stashable = new Set(prompts.stash ?? []);
   const immediate = new Set(prompts.immediate ?? []);
   const inCall = inCallNow(call, nowMs);
+  // 4.7（2026-12-09 定）：「推 AI 去找她」只跟冲着用户的那几股挂钩。herKeys 里的股（例如 想她、牵挂、偏爱、情欲）：
+  //   只在涨/涌时提，且她最后一次说话、最后一通电话挂断都已过去 herAwayMinutes 分钟（通话中不提）；不轮「积」、不进攒着，
+  //   挂断 / 她来了 / 睡前也不补递——刚聊完就递「想她」像在催 AI 交作业。驱力本身照样在算，她走开够久还涨着自然会提。herKeys 空 = 和以前一样。
+  const her = new Set((Array.isArray(herKeys) ? herKeys : []).map(resolveKey).filter(Boolean));
+  if (her.size) rec.stash = rec.stash.filter((h) => !her.has(h.key));
+  const herLast = Math.max(Date.parse(state?.lastConversationAt ?? '') || 0, Date.parse(call?.endedAt ?? '') || 0);
+  const herAway = !inCall && nowMs - herLast >= Math.max(0, Number(herAwayMinutes) || 0) * 60_000;
+  const herOk = (k) => !her.has(k) || herAway;
   const night = inWindow(localMinute(now, timeZone), nightStart, nightEnd) || (sleepCallIsNight && inCall && call?.sleep === true);
   const skipKinds = night && nightSkipKinds?.length ? new Set(nightSkipKinds) : null;
   // 夜里滤掉某类选项后这股还有没有能出的；没配选项池的股，夜里有过滤时也不出（只剩一句泛泛的提示，说不准是不是找她）
@@ -306,8 +314,8 @@ export function pickDrivePrompt(state, record, prompts, now = new Date(), { time
 
   let pick = null;
   for (const d of shownDrives(state)) {
-    if (!prompts.hints[d.key] || !cool(d.key) || prompts.blocked?.has(d.key) || !nightOk(d.key)) continue;
-    if (gapBlocked && !stashable.has(d.key)) continue;   // 刚说过：只看能攒的那几股
+    if (!prompts.hints[d.key] || !cool(d.key) || prompts.blocked?.has(d.key) || !nightOk(d.key) || !herOk(d.key)) continue;
+    if (gapBlocked && (!stashable.has(d.key) || her.has(d.key))) continue;   // 刚说过：只看能攒的那几股（冲着她的不攒）
     if (onlyEscalation && !escalation(d.key)) continue;
     const v = Number(d.value);
     const lv = driveLevel(d.key, v, driveTrend(state, d.key, now));
@@ -324,13 +332,14 @@ export function pickDrivePrompt(state, record, prompts, now = new Date(), { time
   if (gapBlocked) return pick && !onlyEscalation ? stash('刚说过', false) : none;
   if (!pick && !onlyEscalation) {
     const cands = prompts.held
-      .filter((k) => prompts.hints[k] && cool(k) && !prompts.blocked?.has(k) && nightOk(k))
+      .filter((k) => prompts.hints[k] && cool(k) && !prompts.blocked?.has(k) && nightOk(k) && !her.has(k))
       .map((k) => ({ key: k, hours: heldHours(state, k, nowMs) }))
       .filter((c) => c.hours > 0)
       .sort((a, b) => Number(rec.last[a.key] ?? 0) - Number(rec.last[b.key] ?? 0) || b.hours - a.hours);   // 轮流：最久没提过的先
     if (cands.length) pick = { key: cands[0].key, tag: `积·${cands[0].hours >= 23 ? '一整天' : `${Math.max(2, Math.round(cands[0].hours))} 小时`}` };
   }
   if (!pick) return none;
+  if (her.has(pick.key) && (holding || sleepCall || (busy && !immediate.has(pick.key)))) return none;   // 冲着她的不攒：她在忙就直接不提（「立刻」那几股照旧）
   if (sleepHeld(pick.key)) return stash('通话中', true);   // 立刻那几股（牵挂、偏爱）睡觉模式通话里也压着
   // 通话进行中：不递，记下来；照样占这一股的冷却和间隔，免得挂断时攒一长串（没配 stash 的驱力也照旧这样）。callHoldAll 时「立刻」的也压
   if (holding && (callHoldAll || !immediate.has(pick.key))) return stash('通话中', true);
