@@ -18,7 +18,7 @@ import { BarkClient } from './bark-client.js';
 import { readOmbreHeartbeat } from './heartbeat-store.js';
 import { buildContextEnvelope, contextDeliveryState, recordContextDelivery, buildNowCompact } from './context-envelope.js';
 import { TransitionJournal } from './transition-journal.js';
-import { DayLedger, observeDay } from './day-ledger.js';
+import { DayLedger, backfillRows, observeDay } from './day-ledger.js';
 import { handleMcpMessage } from './mcp-protocol.js';
 import { OAuthProvider } from './oauth-provider.js';
 import { recordHandoffNote } from './handoff-notes.js';
@@ -1792,6 +1792,15 @@ server.listen(config.port, '0.0.0.0', async () => {
   } catch (error) { log('pending_migration_failed', { message: error.message }); }
   if (config.bridge.enabled) await bridgeQueue.init();
   log('service_started', { port: config.port, shadow: config.shadowMode, modelEnabled: config.model.enabled, barkEnabled: config.bark.enabled, bridgeEnabled: config.bridge.enabled });
+  // 每日小账第一次上岗：用还没过期的旧记录补一次以前的日子（只补一次，不挡启动）
+  (async () => {
+    const snapshot = await store.read();
+    if (snapshot.dayLedger?.backfilledAt) return;
+    const rows = await backfillRows(snapshot, config.journalPath, { timeZone: config.settle.timeZone });
+    const added = await dayLedger.add(rows);
+    await updateState({ type: 'day_ledger_backfilled', source: 'migration', at: new Date() }, (current) => { current.dayLedger = { open: null, closed: [], ...(current.dayLedger ?? {}), backfilledAt: new Date().toISOString() }; return current; });
+    log('day_ledger_backfilled', { added });
+  })().catch((error) => log('day_ledger_backfill_failed', { message: error.message }));
 });
 
 const timer = setInterval(() => runCycle().catch((error) => log('cycle_failed', { message: error.message })), config.settleIntervalMinutes * 60_000);

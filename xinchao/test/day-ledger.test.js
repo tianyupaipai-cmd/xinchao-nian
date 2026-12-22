@@ -1,10 +1,10 @@
 // 每日小账（年轮用）：一天一行，只有数字和类型名；只写不读
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, appendFile } from 'node:fs/promises';
+import { mkdtemp, readFile, appendFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DayLedger, closeRow, observeDay } from '../src/day-ledger.js';
+import { DayLedger, backfillRows, closeRow, observeDay } from '../src/day-ledger.js';
 import { newState, settleState } from '../src/engine.js';
 
 const at = (s) => new Date(`${s}+08:00`);
@@ -92,4 +92,26 @@ test('没有「一场架」记录的引擎：按争执、和好事件数', () =>
   s = step(s, at('2026-01-10T10:00:00'), cause('reconciliation', 'b'));
   const row = closeRow(s.dayLedger.open);
   assert.deepEqual([row.fights, row.conflicts, row.makeups], [0, 1, 1]);
+});
+
+test('补旧日子：情绪取按天摘要，驱力从日志倒推；日志断了就停，已有的那天不覆盖', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ledger-')); const log = join(dir, 't.jsonl');
+  const now = at('2026-01-13T12:00:00');
+  const s = fresh(now); s.revision = 40; s.drives.possess = 0.5;
+  const sum = (labels, causes) => ({ samples: 10, meanValence: 0.6, meanArousal: 0.3, minValence: 0.4, maxArousal: 0.6, labels, causes });
+  s.emotionDays = { '2026-01-10': sum({ 平静: 9 }, {}), '2026-01-11': sum({ 平静: 6, 雀跃: 3, 难过: 1 }, { conflict: 2, reconciliation: 1 }), '2026-01-12': sum({ 安心: 4 }, {}), '2026-01-13': sum({ 安心: 4 }, {}) };
+  const line = (t, from, to, d) => JSON.stringify({ at: at(t).toISOString(), revisionBefore: from, revisionAfter: to, delta: { driveDeltas: { possess: d } } });
+  await writeFile(log, ['坏行', line('2026-01-10T10:00:00', 10, 11, 0.1), line('2026-01-11T09:00:00', 20, 21, 0.1),   // 11→20 断开
+    line('2026-01-11T20:00:00', 21, 30, 0.2), line('2026-01-12T10:00:00', 30, 40, -0.3), line('2026-01-13T12:00:01', 40, 41, 0.4)].join('\n'));
+  const rows = await backfillRows(s, log, { now });
+  assert.deepEqual(rows.map((r) => r.date), ['2026-01-10', '2026-01-11', '2026-01-12']);                 // 今天不补
+  assert.deepEqual(rows[1].moods, [{ word: '平静', share: 0.6 }, { word: '雀跃', share: 0.3 }]);
+  assert.deepEqual([rows[1].fights, rows[1].conflicts, rows[1].makeups, rows[1].security], [null, 2, 1, null]);
+  assert.equal(rows[2].drives.possess, 0.5); assert.equal(rows[1].drives.possess, 0.8); assert.deepEqual(rows[0].drives, {});
+  assert.ok(rows.every((r) => r.backfilled));
+  const path = join(dir, 'd.jsonl'); await writeFile(path, '{"date":"2026-01-12","real":true}\n');
+  const ledger = new DayLedger(path);
+  assert.equal(await ledger.add(rows), 2); assert.equal(await ledger.add(rows), 0);
+  assert.equal((await ledger.list({})).days.at(-1).real, true);
+  assert.deepEqual(await backfillRows(s, join(dir, '没有日志.jsonl'), { now }).then((r) => r[2].drives), {});
 });

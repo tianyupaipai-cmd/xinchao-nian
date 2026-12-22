@@ -12,8 +12,12 @@
 //   fights    新吵起来几场；conflicts 争执事件几次；makeups 和好几次
 //   security  安全感：first 当天第一次、last 最后一次、min 最低
 //   partial   从半天开始记的（刚升级、中途停过机的那天）
+//   backfilled  升级时用旧记录补出来的，是大概：share 按采样次数算；drives 从变化日志倒推；
+//             conflicts / makeups 会漏；fights、security 当时没留，是 null
 
+import { createReadStream } from 'node:fs';
 import { mkdir, open, readFile } from 'node:fs/promises';
+import { createInterface } from 'node:readline';
 import { dirname } from 'node:path';
 import { emotionSummary } from './emotion.js';
 
@@ -103,6 +107,53 @@ export function observeDay(before, after, now = new Date(), { timeZone = 'Asia/S
   return after;
 }
 
+// 升级那天补一次旧日子：情绪来自还没过期的按天摘要，驱力从变化日志倒着减回去。不用模型，不猜没有的。
+export async function backfillRows(state, journalPath, { timeZone = 'Asia/Shanghai', now = new Date() } = {}) {
+  const today = localDay(now, timeZone).date;
+  const summaries = Object.entries(state?.emotionDays ?? {}).filter(([date, d]) => /^\d{4}-\d{2}-\d{2}$/.test(date) && date < today && Number(d?.samples) > 0);
+  if (!summaries.length) return [];
+  const drives = await pastDriveMax(state, journalPath, summaries.map(([date]) => date).sort()[0], timeZone);
+  return summaries.sort(([a], [b]) => a.localeCompare(b)).map(([date, d]) => {
+    const labels = Object.entries(d.labels ?? {}).filter(([, n]) => Number(n) > 0).sort((x, y) => y[1] - x[1]);
+    const total = labels.reduce((sum, [, n]) => sum + Number(n), 0);
+    return {
+      date,
+      moods: labels.slice(0, 2).map(([word, n]) => ({ word, share: r4(n / total) })),
+      valence: num(d.meanValence), arousal: num(d.meanArousal), low: num(d.minValence), high: num(d.maxArousal),
+      drives: drives[date] ?? {},
+      fights: null, conflicts: Number(d.causes?.conflict ?? 0), makeups: Number(d.causes?.reconciliation ?? 0),
+      security: null,
+      backfilled: true,
+    };
+  });
+}
+
+async function pastDriveMax(state, path, since, timeZone) {
+  const steps = [];
+  try {
+    for await (const line of createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity })) {
+      let r; try { r = JSON.parse(line); } catch { continue; }
+      if (!Number.isFinite(r?.revisionAfter) || !Number.isFinite(r?.revisionBefore)) continue;
+      const at = new Date(r.at);
+      if (Number.isNaN(at.getTime())) continue;
+      const date = localDay(at, timeZone).date;
+      if (date >= since) steps.push({ date, from: r.revisionBefore, to: r.revisionAfter, deltas: r.delta?.driveDeltas ?? {} });
+    }
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const value = Object.fromEntries(Object.entries(state.drives ?? {}).map(([k, v]) => [k, Number(v) || 0]));
+  const out = {};
+  let expected = Number(state.revision);
+  for (const step of steps.reverse()) {
+    if (step.to > expected) continue;                 // 读状态之后才写进来的
+    if (step.to !== expected) { delete out[step.date]; break; }   // 日志断过，再往前就对不上了，不硬算；断开的那天不完整也不要
+    const day = out[step.date] ??= {};
+    for (const [k, v] of Object.entries(value)) day[k] = Math.max(day[k] ?? 0, r4(v));
+    for (const [k, delta] of Object.entries(step.deltas)) if (k in value) value[k] = Math.min(1, Math.max(0, value[k] - Number(delta)));
+    expected = step.from;
+  }
+  return out;
+}
+
 export class DayLedger {
   #queue = Promise.resolve();
   #dates = null;
@@ -122,7 +173,11 @@ export class DayLedger {
 
   // 把 state 里收好、文件里还没有的行补进文件；重复调用不会写重
   flush(state) {
-    const closed = state?.dayLedger?.closed ?? [];
+    return this.add(state?.dayLedger?.closed ?? []);
+  }
+
+  // 只补文件里没有的日期，已经有的那天不改
+  add(closed) {
     if (!closed.length || (this.#dates && closed.every((row) => this.#dates.has(row.date)))) return Promise.resolve(0);
     const job = this.#queue.then(async () => {
       const { rows, tornTail } = await this.#read();
