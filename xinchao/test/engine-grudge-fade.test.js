@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { GRUDGE_FADE, newState, settleState } from '../src/engine.js';
-import { activeMixed } from '../src/mixed-feelings.js';
+import { activeMixed, recordSub } from '../src/mixed-feelings.js';
 
 const T0 = '2026-10-11T07:00:00.000Z';
 function angry({ soothes }) {
@@ -35,8 +35,10 @@ test('unsoothed grudge is held at most maxHours', () => {
 test('heartache for her plus missing her is not a mixed feeling', () => {
   const s = newState(new Date(T0));
   s.drives.grieve = 0.7; s.drives.possess = 0.7;
-  s.subs = { grieve: { at: T0, w: { 心疼: 0.35, 失落: 0.05 } } };
+  // 12-22：走真实的写入函数 recordSub（原来手填 s.subs 这个没人写的字段，测试过了线上却没生效）
+  recordSub(s, 'grieve', '心疼', 0.35, new Date(T0)); recordSub(s, 'grieve', '失落', 0.05, new Date(T0));
   assert.equal(activeMixed(s), null);
-  s.subs.grieve.w = { 委屈: 0.3, 心疼: 0.05 };
-  assert.equal(activeMixed(s)?.id, 'grieve+possess');
+  const t = newState(new Date(T0)); t.drives.grieve = 0.7; t.drives.possess = 0.7;
+  recordSub(t, 'grieve', '委屈', 0.3, new Date(T0)); recordSub(t, 'grieve', '心疼', 0.05, new Date(T0));
+  assert.equal(activeMixed(t)?.id, 'grieve+possess');
 });

@@ -18,6 +18,7 @@ import { BarkClient } from './bark-client.js';
 import { readOmbreHeartbeat } from './heartbeat-store.js';
 import { buildContextEnvelope, contextDeliveryState, recordContextDelivery, buildNowCompact } from './context-envelope.js';
 import { TransitionJournal } from './transition-journal.js';
+import { DayLedger, observeDay } from './day-ledger.js';
 import { handleMcpMessage } from './mcp-protocol.js';
 import { OAuthProvider } from './oauth-provider.js';
 import { recordHandoffNote } from './handoff-notes.js';
@@ -83,6 +84,7 @@ function vitalsNow(state, now = new Date()) {
 const callStateStore = new CallStateStore(config.bridge.callStatePath);
 const bark = new BarkClient(config.bark);
 const journal = new TransitionJournal(config.journalPath);
+const dayLedger = new DayLedger(config.dayLedgerPath);
 const oauth = new OAuthProvider(config.oauth, (event, fields = {}) => log(event, fields));
 const dashboardAuth = new DashboardAuth({
   ...config.dashboard,
@@ -121,10 +123,14 @@ const attention = createAttentionWatch({
 
 async function updateState(meta, mutate) {
   let before;
-  const after = await store.update((current) => {
+  const after = await store.update(async (current) => {
     before = structuredClone(current);
-    return mutate(current);
+    const next = await mutate(current);
+    // 每日小账：只写不读，记账出错不能拦住状态本身
+    try { observeDay(before, next, new Date(), { timeZone: config.settle.timeZone }); } catch (error) { log('day_ledger_failed', { message: error.message }); }
+    return next;
   });
+  dayLedger.flush(after).catch((error) => log('day_ledger_write_failed', { message: error.message }));
   try {
     await journal.recordTransition({
       before,
@@ -802,6 +808,17 @@ async function dashboardPayload(pathname, url) {
       schemaVersion: 1,
       generatedAt: new Date().toISOString(),
       items: await journal.list(dashboardTimelineOptions(url)),
+    };
+  }
+  // 每日小账（年轮用）：?since=YYYY-MM-DD&limit=400，从旧到新；今天还没收的那行单独在 today
+  if (pathname.endsWith('/days')) {
+    const state = await store.read();
+    return {
+      schemaVersion: 1,
+      generatedAt: new Date().toISOString(),
+      timeZone: config.settle.timeZone,
+      driveLabels: DRIVE_SHORT,
+      ...(await dayLedger.list(state, { since: url.searchParams.get('since') ?? '', limit: url.searchParams.get('limit') ?? 400 })),
     };
   }
   if (pathname.endsWith('/memory-map')) {
