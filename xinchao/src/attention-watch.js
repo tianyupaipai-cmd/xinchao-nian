@@ -2,7 +2,7 @@
 // 代码地图见 src/README.md。
 //
 // 两个来源：
-//   ① 手机上报「打开了什么 App」（POST /v1/phone-activity，配法见 docs/4.0/快捷指令教程.md）
+//   ① 手机上报「打开了什么 App」（POST /v1/phone-activity，配法见 docs/3-改成你们自己的/手机快捷指令教程.md）
 //   ② 她在对话里说正跟谁在一起（「跟我妈出去」「和朋友吃饭」），几小时内有效
 // 只在她「好一阵没找他」时才算：最后一次来（lastHeartbeatAt）之后过了 appMinutes 分钟，期间在别处。
 // 一场只记一次（她重新来之前不再记）；两次之间至少隔 minGapMinutes；几样同时发生轻重相加，封顶 1。

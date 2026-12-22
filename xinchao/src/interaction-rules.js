@@ -5,7 +5,7 @@
 //   每一家的人和 AI 说话方式都不一样，照搬可能会让 AI 无端吃醋、或者永远不心疼。
 //   要改成你们自己的：复制 configs/interaction-rules.example.json 为 configs/interaction-rules.json 改，
 //   或者用 INTERACTION_RULES_PATH 指到别的位置。怎么一步一步改，见《小机手册》第 12 章
-//   「把心潮改成你们自己的版本」和 docs/4.0/按自己情况调.md。
+//   「把心潮改成你们自己的版本」和 docs/3-改成你们自己的/按自己情况调.md。
 import { readFileSync } from 'node:fs';
 
 export const DEFAULT_RULES = Object.freeze({

@@ -1,5 +1,5 @@
 // 【连接 AI】外接一行：别的系统往【心潮·此刻】里挂自己的一行（4.2「通用插座」）。
-// 代码地图见 src/README.md；怎么接见 docs/接自己的系统.md。
+// 代码地图见 src/README.md；怎么接见 docs/3-改成你们自己的/接自己的系统.md。
 //
 // POST /v1/now-lines {source, text, minutes} 挂一行；DELETE /v1/now-lines?source=… 摘掉；GET /v1/now-lines 只列来源和到期时间。
 // 心潮只管排版和过期，不解析内容。挂的行排在「身体：心跳…」下面，块满了外接的行先让位。
